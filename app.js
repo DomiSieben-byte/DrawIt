@@ -1532,6 +1532,14 @@ async function outFile(kind, share) {
   for (let i = 0; i < files.length; i++) { download(files[i].blob, files[i].name); await new Promise(r => setTimeout(r, 400)); }
   toast('Gespeichert: ' + files.map(f => f.name).join(', '), 4000);
 }
+async function copyImage() {
+  if (!(navigator.clipboard && window.ClipboardItem)) { toast('Kopieren wird hier nicht unterstützt – bitte „Bild (PNG) speichern" nutzen', 4500); return; }
+  try {
+    const p = (async () => { await saveDoc(); return (await makePngSet(true))[0].blob; })();
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': p })]);
+    toast('Bild kopiert – jetzt in der Mail einfügen (lange tippen → Einfügen)', 4500);
+  } catch (e) { console.warn(e); toast('Kopieren hat nicht geklappt – bitte „Bild (PNG) speichern" und als Anhang senden', 5000); }
+}
 async function printCard() {
   await saveDoc();
   let st = $('#pageStyle'); if (!st) { st = h('style', { id: 'pageStyle' }); document.head.append(st); }
@@ -1592,6 +1600,7 @@ function exportDialog() {
   openModal('Karte exportieren', h('div', {},
     h('div', { class: 'menu' },
       b('📤 Teilen …', doc.fold ? 'Vorderseite' + (exportOpts.inner ? ' und Innenseite' : '') + ' als Bild (WhatsApp & Co.)' : 'WhatsApp, E-Mail & Co. (als Bild)', () => outFile('png', true), 'sec'),
+      b('📋 Bild kopieren', doc.fold ? 'Vorderseite in die Zwischenablage (zum Einfügen in eine Mail)' : 'in die Zwischenablage – zum Einfügen in eine Mail', copyImage),
       b('📄 PDF speichern', doc.fold ? (exportOpts.inner ? '2 Seiten' : 'nur Außenseite') + ' – zum Drucken' : 'Originalgröße ' + fmt + ' – zum Drucken', () => outFile('pdf', false), 'pri'),
       b('📄 PDF teilen …', 'per Nachricht oder E-Mail senden', () => outFile('pdf', true)),
       b('🖼 Bild (PNG) speichern', doc.fold ? 'Vorderseite, Rückseite, Innenseiten' : 'volle Auflösung', () => outFile('png', false)),
