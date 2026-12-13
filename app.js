@@ -1399,7 +1399,8 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) saveD
 window.addEventListener('pagehide', () => saveDoc());
 
 /* ================= Export ================= */
-const exportOpts = { marks: false, a4: true, scale: 95, ticks: true, slot2: 'same', otherId: null, pos: 'top' };
+const exportOpts = { marks: false, a4: true, scale: 92, ticks: true, inner: false, slot2: 'same', otherId: null, pos: 'top' };
+const outPages = () => (doc.fold && !exportOpts.inner ? 1 : doc.pages.length);
 const stackA4 = () => doc.fold && doc.mm[0] === 210 && doc.mm[1] <= 148.5 && exportOpts.a4;
 const MM2PT = mm => mm / 25.4 * 72;
 // Layout: 2 gleiche Karten untereinander auf A4 (Maße in mm, Ursprung unten links)
@@ -1428,12 +1429,12 @@ async function composeRec(rec) {
   return out;
 }
 async function stackSheets() {
-  const A = doc.pages.map((_, i) => renderPage(i));
+  const A = Array.from({ length: outPages() }, (_, i) => renderPage(i));
   let B = A;
   if (exportOpts.slot2 === 'empty') B = A.map(() => null);
   else if (exportOpts.slot2 === 'other' && exportOpts.otherId) {
     const rec = await DB.get(exportOpts.otherId);
-    if (rec && rec.pages && rec.pages.length === A.length) B = await composeRec(rec); else toast('Zweite Karte nicht lesbar – es wird dieselbe Karte verwendet');
+    if (rec && rec.pages && rec.pages.length >= A.length) B = (await composeRec(rec)).slice(0, A.length); else toast('Zweite Karte nicht lesbar – es wird dieselbe Karte verwendet');
   }
   if (exportOpts.slot2 === 'empty' && exportOpts.pos === 'bottom') return A.map(a => ({ top: null, bottom: a }));
   return A.map((a, i) => ({ top: a, bottom: B[i] }));
@@ -1456,7 +1457,7 @@ async function makePdfBlob() {
   const pw = MM2PT(sw + 2 * M), ph = MM2PT(stack ? 297 : sh + 2 * M), f = n => n.toFixed(3);
   const enc = new TextEncoder(), parts = [], offs = []; let pos = 0;
   const add = d => { const u = typeof d === 'string' ? enc.encode(d) : d; parts.push(u); pos += u.length; };
-  const n = doc.pages.length, sheets = stack ? await stackSheets() : null;
+  const n = outPages(), sheets = stack ? await stackSheets() : null;
   add('%PDF-1.4\n');
   const obj = (id, body) => { offs[id] = pos; add(`${id} 0 obj\n${body}\nendobj\n`); };
   const img = async (id, canvas) => {
@@ -1466,7 +1467,7 @@ async function makePdfBlob() {
     add(jpg); add('\nendstream\nendobj\n');
   };
   obj(1, '<</Type/Catalog/Pages 2 0 R>>');
-  obj(2, `<</Type/Pages/Kids[${doc.pages.map((_, i) => (3 + 4 * i) + ' 0 R').join(' ')}]/Count ${n}>>`);
+  obj(2, `<</Type/Pages/Kids[${Array.from({ length: n }).map((_, i) => (3 + 4 * i) + ' 0 R').join(' ')}]/Count ${n}>>`);
   for (let i = 0; i < n; i++) {
     const pg = 3 + 4 * i, im = pg + 1, im2 = pg + 2, ct = pg + 3;
     let c;
@@ -1505,7 +1506,7 @@ async function makePngSet(forShare) {
   if (doc.fold) {
     const p0 = compose(null, 1, '#ffffff', 0), p1 = compose(null, 1, '#ffffff', 1), hw = Math.floor(doc.w / 2);
     out.push({ name: base + '_Vorderseite.png', blob: await png(cropCanvas(p0, doc.w - hw, 0, hw, doc.h)) });
-    out.push({ name: base + '_Innenseiten.png', blob: await png(p1) });
+    if (!forShare || exportOpts.inner) out.push({ name: base + '_Innenseiten.png', blob: await png(p1) });
     if (!forShare) out.push({ name: base + '_Rueckseite.png', blob: await png(cropCanvas(p0, 0, 0, hw, doc.h)) });
   } else for (let i = 0; i < doc.pages.length; i++) out.push({ name: base + (doc.pages.length > 1 ? '_' + (i + 1) : '') + '.png', blob: await png(compose(null, 1, '#ffffff', i)) });
   return out.map(o => ({ ...o, type: 'image/png' }));
@@ -1541,7 +1542,7 @@ async function printCard() {
   const pa = $('#printArea'); pa.innerHTML = '';
   const imgs = [], sheets = stack ? await stackSheets() : null;
   const urlOf = async c => URL.createObjectURL(await canvasToBlob(c, 'image/jpeg', 0.95));
-  for (let i = 0; i < doc.pages.length; i++) {
+  for (let i = 0; i < outPages(); i++) {
     const sheet = h('div', { class: 'sheet', style: `width:${PW}mm;height:${PH}mm` });
     if (stack) {
       const S = sheets[i], G = stackGeom([!!S.top, !!S.bottom]);
@@ -1585,17 +1586,18 @@ function exportDialog() {
     else { if (!list.some(r => r.id === exportOpts.otherId)) exportOpts.otherId = list[0].id; otherSel.value = exportOpts.otherId; }
     setSlot(exportOpts.slot2);
   });
+  const innerChip = h('button', { class: 'chip' + (exportOpts.inner ? ' on' : ''), style: 'height:auto;padding:8px 14px;text-align:left;white-space:normal', text: 'Innenseite (Rückseite des Blatts) mitdrucken / teilen', onclick: ev => { exportOpts.inner = !exportOpts.inner; ev.currentTarget.classList.toggle('on', exportOpts.inner); } });
   const tickChip = h('button', { class: 'chip' + (exportOpts.ticks ? ' on' : ''), style: 'height:auto;padding:8px 14px;text-align:left;white-space:normal', text: 'Schnittmarken drucken (A4-Blatt)', onclick: ev => { exportOpts.ticks = !exportOpts.ticks; ev.currentTarget.classList.toggle('on', exportOpts.ticks); } });
   const a4chip = h('button', { class: 'chip' + (exportOpts.a4 ? ' on' : ''), style: 'height:auto;padding:8px 14px;text-align:left;white-space:normal', text: 'Auf A4-Blatt: 2 gleiche Karten untereinander (Druck & PDF)', onclick: ev => { exportOpts.a4 = !exportOpts.a4; ev.currentTarget.classList.toggle('on', exportOpts.a4); slotRow.style.display = exportOpts.a4 ? 'flex' : 'none'; tickChip.style.display = exportOpts.a4 ? '' : 'none'; setSlot(exportOpts.slot2); if (!exportOpts.a4) posRow.style.display = 'none'; } });
   openModal('Karte exportieren', h('div', {},
     h('div', { class: 'menu' },
-      b('📤 Teilen …', doc.fold ? 'Vorder- und Innenseite als Bilder (WhatsApp & Co.)' : 'WhatsApp, E-Mail & Co. (als Bild)', () => outFile('png', true), 'sec'),
-      b('📄 PDF speichern', doc.fold ? 'Blatt ' + (doc.mm[0] + ' × ' + doc.mm[1]) + ' mm, 2 Seiten – zum Drucken' : 'Originalgröße ' + fmt + ' – zum Drucken', () => outFile('pdf', false), 'pri'),
+      b('📤 Teilen …', doc.fold ? 'Vorderseite' + (exportOpts.inner ? ' und Innenseite' : '') + ' als Bild (WhatsApp & Co.)' : 'WhatsApp, E-Mail & Co. (als Bild)', () => outFile('png', true), 'sec'),
+      b('📄 PDF speichern', doc.fold ? (exportOpts.inner ? '2 Seiten' : 'nur Außenseite') + ' – zum Drucken' : 'Originalgröße ' + fmt + ' – zum Drucken', () => outFile('pdf', false), 'pri'),
       b('📄 PDF teilen …', 'per Nachricht oder E-Mail senden', () => outFile('pdf', true)),
       b('🖼 Bild (PNG) speichern', doc.fold ? 'Vorderseite, Rückseite, Innenseiten' : 'volle Auflösung', () => outFile('png', false)),
       b('🖨 Drucken', 'direkt an einen Drucker', printCard)),
-    h('div', { style: 'margin-top:10px;display:flex;flex-direction:column;gap:8px' }, doc.fold && doc.mm[0] === 210 ? a4chip : null, doc.fold && doc.mm[0] === 210 ? scaleRow : null, doc.fold && doc.mm[0] === 210 ? tickChip : null, doc.fold && doc.mm[0] === 210 ? slotRow : null, doc.fold && doc.mm[0] === 210 ? posRow : null, marks),
-    doc.fold ? h('p', { class: 'hint', style: 'margin:10px 0 0', text: 'Tipp zum Drucken: A4 wählen, Skalierung 100 % (nicht „An Seite anpassen"), beidseitig mit Wenden an der langen Kante. Dann an den Schnittmarken zuschneiden, in der Mitte durchschneiden und falten.' }) : null),
+    h('div', { style: 'margin-top:10px;display:flex;flex-direction:column;gap:8px' }, doc.fold && doc.mm[0] === 210 ? a4chip : null, doc.fold && doc.mm[0] === 210 ? scaleRow : null, doc.fold && doc.mm[0] === 210 ? tickChip : null, doc.fold ? innerChip : null, doc.fold && doc.mm[0] === 210 ? slotRow : null, doc.fold && doc.mm[0] === 210 ? posRow : null, marks),
+    doc.fold ? h('p', { class: 'hint', style: 'margin:10px 0 0', text: 'Tipp zum Drucken: A4 wählen, Skalierung 100 % (nicht „An Seite anpassen"). Mit Innenseite: beidseitig drucken, Wenden an der langen Kante. Dann an den Schnittmarken zuschneiden, in der Mitte durchschneiden und falten.' }) : null),
     [{ label: 'Schließen' }]);
 }
 
