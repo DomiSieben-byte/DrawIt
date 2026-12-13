@@ -1399,7 +1399,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) saveD
 window.addEventListener('pagehide', () => saveDoc());
 
 /* ================= Export ================= */
-const exportOpts = { marks: false, a4: true, scale: 95, slot2: 'same', otherId: null, pos: 'top' };
+const exportOpts = { marks: false, a4: true, scale: 95, ticks: true, slot2: 'same', otherId: null, pos: 'top' };
 const stackA4 = () => doc.fold && doc.mm[0] === 210 && doc.mm[1] <= 148.5 && exportOpts.a4;
 const MM2PT = mm => mm / 25.4 * 72;
 // Layout: 2 gleiche Karten untereinander auf A4 (Maße in mm, Ursprung unten links)
@@ -1408,7 +1408,7 @@ function stackGeom(use = [true, true]) {
   const ys = [148.5 + (148.5 - hh) / 2, (148.5 - hh) / 2];
   const ticks = [], gx = 0.8, lx = Math.min(3, x - gx - 0.5), ly = Math.min(3, (148.5 - hh) / 2 - gx - 0.3);
   ys.forEach((y, k) => {
-    if (!use[k]) return;
+    if (!use[k] || !exportOpts.ticks) return;
     if (lx > 0.8) for (const yy of [y, y + hh]) { ticks.push([x - gx, yy, x - gx - lx, yy], [x + w + gx, yy, x + w + gx + lx, yy]); }
     if (ly > 0.8) for (const xx of [x, x + w, x + w / 2]) { ticks.push([xx, y - gx, xx, y - gx - ly], [xx, y + hh + gx, xx, y + hh + gx + ly]); }
   });
@@ -1585,7 +1585,8 @@ function exportDialog() {
     else { if (!list.some(r => r.id === exportOpts.otherId)) exportOpts.otherId = list[0].id; otherSel.value = exportOpts.otherId; }
     setSlot(exportOpts.slot2);
   });
-  const a4chip = h('button', { class: 'chip' + (exportOpts.a4 ? ' on' : ''), style: 'height:auto;padding:8px 14px;text-align:left;white-space:normal', text: 'Auf A4-Blatt: 2 gleiche Karten untereinander (Druck & PDF, mit kleinen Schnittmarken)', onclick: ev => { exportOpts.a4 = !exportOpts.a4; ev.currentTarget.classList.toggle('on', exportOpts.a4); slotRow.style.display = exportOpts.a4 ? 'flex' : 'none'; setSlot(exportOpts.slot2); if (!exportOpts.a4) posRow.style.display = 'none'; } });
+  const tickChip = h('button', { class: 'chip' + (exportOpts.ticks ? ' on' : ''), style: 'height:auto;padding:8px 14px;text-align:left;white-space:normal', text: 'Schnittmarken drucken (A4-Blatt)', onclick: ev => { exportOpts.ticks = !exportOpts.ticks; ev.currentTarget.classList.toggle('on', exportOpts.ticks); } });
+  const a4chip = h('button', { class: 'chip' + (exportOpts.a4 ? ' on' : ''), style: 'height:auto;padding:8px 14px;text-align:left;white-space:normal', text: 'Auf A4-Blatt: 2 gleiche Karten untereinander (Druck & PDF)', onclick: ev => { exportOpts.a4 = !exportOpts.a4; ev.currentTarget.classList.toggle('on', exportOpts.a4); slotRow.style.display = exportOpts.a4 ? 'flex' : 'none'; tickChip.style.display = exportOpts.a4 ? '' : 'none'; setSlot(exportOpts.slot2); if (!exportOpts.a4) posRow.style.display = 'none'; } });
   openModal('Karte exportieren', h('div', {},
     h('div', { class: 'menu' },
       b('📤 Teilen …', doc.fold ? 'Vorder- und Innenseite als Bilder (WhatsApp & Co.)' : 'WhatsApp, E-Mail & Co. (als Bild)', () => outFile('png', true), 'sec'),
@@ -1593,7 +1594,7 @@ function exportDialog() {
       b('📄 PDF teilen …', 'per Nachricht oder E-Mail senden', () => outFile('pdf', true)),
       b('🖼 Bild (PNG) speichern', doc.fold ? 'Vorderseite, Rückseite, Innenseiten' : 'volle Auflösung', () => outFile('png', false)),
       b('🖨 Drucken', 'direkt an einen Drucker', printCard)),
-    h('div', { style: 'margin-top:10px;display:flex;flex-direction:column;gap:8px' }, doc.fold && doc.mm[0] === 210 ? a4chip : null, doc.fold && doc.mm[0] === 210 ? scaleRow : null, doc.fold && doc.mm[0] === 210 ? slotRow : null, doc.fold && doc.mm[0] === 210 ? posRow : null, marks),
+    h('div', { style: 'margin-top:10px;display:flex;flex-direction:column;gap:8px' }, doc.fold && doc.mm[0] === 210 ? a4chip : null, doc.fold && doc.mm[0] === 210 ? scaleRow : null, doc.fold && doc.mm[0] === 210 ? tickChip : null, doc.fold && doc.mm[0] === 210 ? slotRow : null, doc.fold && doc.mm[0] === 210 ? posRow : null, marks),
     doc.fold ? h('p', { class: 'hint', style: 'margin:10px 0 0', text: 'Tipp zum Drucken: A4 wählen, Skalierung 100 % (nicht „An Seite anpassen"), beidseitig mit Wenden an der langen Kante. Dann an den Schnittmarken zuschneiden, in der Mitte durchschneiden und falten.' }) : null),
     [{ label: 'Schließen' }]);
 }
