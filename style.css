@@ -99,7 +99,9 @@ input[type=range]{accent-color:var(--acc);height:32px}
   body>*:not(#printArea){display:none!important}
   html,body{overflow:visible;height:auto;background:#fff}
   #printArea{display:block}
-  #printArea img{width:100%;display:block}
+  #printArea .sheet{position:relative;page-break-after:always;overflow:hidden;break-after:page}
+  #printArea .sheet:last-child{page-break-after:auto;break-after:auto}
+  #printArea img{position:absolute;display:block}
 }
 @media (max-width:820px){
   #tools{width:64px;grid-template-columns:1fr}
@@ -139,8 +141,6 @@ input[type=range]{accent-color:var(--acc);height:32px}
 #pageTabs{display:flex;gap:4px;margin-left:6px}
 .ptab{height:38px;padding:0 14px;border-radius:19px;background:var(--panel2);font-size:14px;font-weight:600}
 .ptab.on{background:var(--acc);color:#fff}
-#printArea img{width:100%;display:block;page-break-after:always}
-#printArea img:last-child{page-break-after:auto}
 
 #btnSave.saved{background:#e2f3e8;color:#1f6b3a}
 @media (max-width:900px){#btnGallery,#btnSave{padding:0 8px;font-size:13px}}

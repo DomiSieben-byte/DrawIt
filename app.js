@@ -1399,7 +1399,8 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) saveD
 window.addEventListener('pagehide', () => saveDoc());
 
 /* ================= Export ================= */
-const exportOpts = { marks: false };
+const exportOpts = { marks: false, a4: true };
+const stackA4 = () => doc.fold && doc.mm[0] === 210 && doc.mm[1] <= 148.5 && exportOpts.a4;
 const MM2PT = mm => mm / 25.4 * 72;
 function safeName() { return (doc.name || 'Karte').replace(/[^\wäöüÄÖÜß\- ]+/g, '').trim().replace(/\s+/g, '_') || 'Karte'; }
 function renderPage(i, bleedMm = 0) {
@@ -1414,8 +1415,9 @@ function renderPage(i, bleedMm = 0) {
   return c;
 }
 async function makePdfBlob() {
-  const marks = exportOpts.marks, bleed = marks ? 3 : 0, M = marks ? 10 : 0, sw = doc.mm[0], sh = doc.mm[1];
-  const pw = MM2PT(sw + 2 * M), ph = MM2PT(sh + 2 * M), f = n => n.toFixed(3);
+  const stack = stackA4();
+  const marks = exportOpts.marks && !stack, bleed = marks ? 3 : 0, M = marks ? 10 : 0, sw = doc.mm[0], sh = doc.mm[1];
+  const pw = MM2PT(sw + 2 * M), ph = MM2PT(stack ? 297 : sh + 2 * M), f = n => n.toFixed(3);
   const enc = new TextEncoder(), parts = [], offs = []; let pos = 0;
   const add = d => { const u = typeof d === 'string' ? enc.encode(d) : d; parts.push(u); pos += u.length; };
   const n = doc.pages.length;
@@ -1432,6 +1434,7 @@ async function makePdfBlob() {
     add(`${im} 0 obj\n<</Type/XObject/Subtype/Image/Width ${iw}/Height ${ih}/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/DCTDecode/Length ${jpg.length}>>\nstream\n`);
     add(jpg); add('\nendstream\nendobj\n');
     let c = `q ${f(MM2PT(sw + 2 * bleed))} 0 0 ${f(MM2PT(sh + 2 * bleed))} ${f(MM2PT(M - bleed))} ${f(MM2PT(M - bleed))} cm /Im0 Do Q`;
+    if (stack) c = [148.5, 0.5].map(y => `q ${f(MM2PT(sw))} 0 0 ${f(MM2PT(sh))} 0 ${f(MM2PT(y))} cm /Im0 Do Q`).join(' ');
     if (marks) {
       const gap = 3.5, len = 5, L = [];
       const ln = (x1, y1, x2, y2) => L.push(`${f(MM2PT(x1))} ${f(MM2PT(y1))} m ${f(MM2PT(x2))} ${f(MM2PT(y2))} l S`);
@@ -1484,10 +1487,21 @@ async function outFile(kind, share) {
 async function printCard() {
   await saveDoc();
   let st = $('#pageStyle'); if (!st) { st = h('style', { id: 'pageStyle' }); document.head.append(st); }
-  st.textContent = `@page{size:${doc.mm[0]}mm ${doc.mm[1]}mm;margin:0}`;
+  const stack = stackA4(), [cw, ch] = doc.mm;
+  const land = !stack && cw > ch && cw <= 297 && ch <= 210;
+  const PW = land ? 297 : 210, PH = land ? 210 : 297;
+  st.textContent = `@page{size:${PW}mm ${PH}mm;margin:0}`;
   const pa = $('#printArea'); pa.innerHTML = '';
   const imgs = [];
-  for (let i = 0; i < doc.pages.length; i++) { const img = h('img', { src: URL.createObjectURL(await canvasToBlob(renderPage(i), 'image/jpeg', 0.95)) }); pa.append(img); imgs.push(img); }
+  for (let i = 0; i < doc.pages.length; i++) {
+    const url = URL.createObjectURL(await canvasToBlob(renderPage(i), 'image/jpeg', 0.95));
+    const sheet = h('div', { class: 'sheet', style: `width:${PW}mm;height:${PH}mm` });
+    const pos = stack ? [[0, 148.5], [0, 0.5]].map(([x, yb]) => [x, PH - yb - ch]) : [[(PW - cw) / 2, stack ? 0 : Math.max(0, (PH - ch) / 2)]];
+    for (const [x, y] of pos) {
+      const img = h('img', { src: url, style: `left:${x}mm;top:${y}mm;width:${cw}mm;height:${ch}mm` }); sheet.append(img); imgs.push(img);
+    }
+    pa.append(sheet);
+  }
   await Promise.all(imgs.map(i => i.decode().catch(() => {})));
   setTimeout(() => window.print(), 100);
 }
@@ -1495,6 +1509,7 @@ function exportDialog() {
   const b = (label, sub, fn, cls) => h('button', { class: 'btn ' + (cls || ''), style: 'height:56px;text-align:left;width:100%', onclick: () => { closeModalFn && closeModalFn(); fn(); } }, label, h('small', { text: ' ' + sub, style: 'opacity:.75' }));
   const fmt = FORMATS[doc.fmt].label;
   const marks = h('button', { class: 'chip' + (exportOpts.marks ? ' on' : ''), style: 'height:auto;padding:8px 14px;text-align:left;white-space:normal', text: 'Schnittmarken & 3 mm Beschnitt im PDF (für Druckerei oder sauberen Zuschnitt)', onclick: ev => { exportOpts.marks = !exportOpts.marks; ev.currentTarget.classList.toggle('on', exportOpts.marks); } });
+  const a4chip = h('button', { class: 'chip' + (exportOpts.a4 ? ' on' : ''), style: 'height:auto;padding:8px 14px;text-align:left;white-space:normal', text: 'Auf A4-Blatt: 2 gleiche Karten untereinander (Druck & PDF, Schnittmarken entfallen)', onclick: ev => { exportOpts.a4 = !exportOpts.a4; ev.currentTarget.classList.toggle('on', exportOpts.a4); } });
   openModal('Karte exportieren', h('div', {},
     h('div', { class: 'menu' },
       b('📤 Teilen …', doc.fold ? 'Vorder- und Innenseite als Bilder (WhatsApp & Co.)' : 'WhatsApp, E-Mail & Co. (als Bild)', () => outFile('png', true), 'sec'),
@@ -1502,8 +1517,8 @@ function exportDialog() {
       b('📄 PDF teilen …', 'per Nachricht oder E-Mail senden', () => outFile('pdf', true)),
       b('🖼 Bild (PNG) speichern', doc.fold ? 'Vorderseite, Rückseite, Innenseiten' : 'volle Auflösung', () => outFile('png', false)),
       b('🖨 Drucken', 'direkt an einen Drucker', printCard)),
-    h('div', { style: 'margin-top:10px' }, marks),
-    doc.fold ? h('p', { class: 'hint', style: 'margin:10px 0 0', text: 'Tipp zum Drucken: Beidseitig drucken, Wenden wie beim Umblättern einer Buchseite (Querformat: kurze Kante). Danach in der Mitte falten.' }) : null),
+    h('div', { style: 'margin-top:10px;display:flex;flex-direction:column;gap:8px' }, doc.fold && doc.mm[0] === 210 ? a4chip : null, marks),
+    doc.fold ? h('p', { class: 'hint', style: 'margin:10px 0 0', text: 'Tipp zum Drucken: A4 wählen, Skalierung 100 % (nicht „An Seite anpassen"), beidseitig mit Wenden an der langen Kante. Dann in der Mitte durchschneiden und falten.' }) : null),
     [{ label: 'Schließen' }]);
 }
 
@@ -1532,5 +1547,5 @@ window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); deferr
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 })();
 
-window.__km = { exportOpts, makePdfBlob, saveDoc, makePngSet, get doc() { return doc; }, undo, redo, selectTool, setColor, get hist() { return hist; } };
+window.__km = { printCard, exportOpts, makePdfBlob, saveDoc, makePngSet, get doc() { return doc; }, undo, redo, selectTool, setColor, get hist() { return hist; } };
 })();
