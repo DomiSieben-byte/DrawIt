@@ -1399,19 +1399,44 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) saveD
 window.addEventListener('pagehide', () => saveDoc());
 
 /* ================= Export ================= */
-const exportOpts = { marks: false, a4: true, scale: 95 };
+const exportOpts = { marks: false, a4: true, scale: 95, slot2: 'same', otherId: null, pos: 'top' };
 const stackA4 = () => doc.fold && doc.mm[0] === 210 && doc.mm[1] <= 148.5 && exportOpts.a4;
 const MM2PT = mm => mm / 25.4 * 72;
 // Layout: 2 gleiche Karten untereinander auf A4 (Maße in mm, Ursprung unten links)
-function stackGeom() {
+function stackGeom(use = [true, true]) {
   const sc = exportOpts.scale / 100, [cw, ch] = doc.mm, w = cw * sc, hh = ch * sc, x = (210 - w) / 2;
   const ys = [148.5 + (148.5 - hh) / 2, (148.5 - hh) / 2];
   const ticks = [], gx = 0.8, lx = Math.min(3, x - gx - 0.5), ly = Math.min(3, (148.5 - hh) / 2 - gx - 0.3);
-  for (const y of ys) {
+  ys.forEach((y, k) => {
+    if (!use[k]) return;
     if (lx > 0.8) for (const yy of [y, y + hh]) { ticks.push([x - gx, yy, x - gx - lx, yy], [x + w + gx, yy, x + w + gx + lx, yy]); }
     if (ly > 0.8) for (const xx of [x, x + w, x + w / 2]) { ticks.push([xx, y - gx, xx, y - gx - ly], [xx, y + hh + gx, xx, y + hh + gx + ly]); }
-  }
+  });
   return { x, w, h: hh, ys, ticks };
+}
+// Bilder der beiden Plätze (oben/unten) je Seite; null = Platz bleibt leer
+async function composeRec(rec) {
+  const out = [];
+  for (const rp of rec.pages) {
+    const c = makeCanvas(rec.w, rec.h), x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
+    for (const l of rp.layers) {
+      if (!l.visible) continue;
+      x.globalAlpha = l.opacity; x.globalCompositeOperation = l.blend; x.drawImage(await createImageBitmap(l.blob), 0, 0);
+    }
+    out.push(c);
+  }
+  return out;
+}
+async function stackSheets() {
+  const A = doc.pages.map((_, i) => renderPage(i));
+  let B = A;
+  if (exportOpts.slot2 === 'empty') B = A.map(() => null);
+  else if (exportOpts.slot2 === 'other' && exportOpts.otherId) {
+    const rec = await DB.get(exportOpts.otherId);
+    if (rec && rec.pages && rec.pages.length === A.length) B = await composeRec(rec); else toast('Zweite Karte nicht lesbar – es wird dieselbe Karte verwendet');
+  }
+  if (exportOpts.slot2 === 'empty' && exportOpts.pos === 'bottom') return A.map(a => ({ top: null, bottom: a }));
+  return A.map((a, i) => ({ top: a, bottom: B[i] }));
 }
 function safeName() { return (doc.name || 'Karte').replace(/[^\wäöüÄÖÜß\- ]+/g, '').trim().replace(/\s+/g, '_') || 'Karte'; }
 function renderPage(i, bleedMm = 0) {
@@ -1431,24 +1456,31 @@ async function makePdfBlob() {
   const pw = MM2PT(sw + 2 * M), ph = MM2PT(stack ? 297 : sh + 2 * M), f = n => n.toFixed(3);
   const enc = new TextEncoder(), parts = [], offs = []; let pos = 0;
   const add = d => { const u = typeof d === 'string' ? enc.encode(d) : d; parts.push(u); pos += u.length; };
-  const n = doc.pages.length;
+  const n = doc.pages.length, sheets = stack ? await stackSheets() : null;
   add('%PDF-1.4\n');
   const obj = (id, body) => { offs[id] = pos; add(`${id} 0 obj\n${body}\nendobj\n`); };
-  obj(1, '<</Type/Catalog/Pages 2 0 R>>');
-  obj(2, `<</Type/Pages/Kids[${doc.pages.map((_, i) => (3 + 3 * i) + ' 0 R').join(' ')}]/Count ${n}>>`);
-  for (let i = 0; i < n; i++) {
-    const pg = 3 + 3 * i, im = pg + 1, ct = pg + 2;
-    const jpg = new Uint8Array(await (await canvasToBlob(renderPage(i, bleed), 'image/jpeg', 0.95)).arrayBuffer());
-    obj(pg, `<</Type/Page/Parent 2 0 R/MediaBox[0 0 ${f(pw)} ${f(ph)}]/Resources<</XObject<</Im0 ${im} 0 R>>>>/Contents ${ct} 0 R>>`);
-    const iw = Math.round((sw + 2 * bleed) / 25.4 * doc.dpi), ih = Math.round((sh + 2 * bleed) / 25.4 * doc.dpi);
-    offs[im] = pos;
-    add(`${im} 0 obj\n<</Type/XObject/Subtype/Image/Width ${iw}/Height ${ih}/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/DCTDecode/Length ${jpg.length}>>\nstream\n`);
+  const img = async (id, canvas) => {
+    const jpg = new Uint8Array(await (await canvasToBlob(canvas, 'image/jpeg', 0.95)).arrayBuffer());
+    offs[id] = pos;
+    add(`${id} 0 obj\n<</Type/XObject/Subtype/Image/Width ${canvas.width}/Height ${canvas.height}/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/DCTDecode/Length ${jpg.length}>>\nstream\n`);
     add(jpg); add('\nendstream\nendobj\n');
-    let c = `q ${f(MM2PT(sw + 2 * bleed))} 0 0 ${f(MM2PT(sh + 2 * bleed))} ${f(MM2PT(M - bleed))} ${f(MM2PT(M - bleed))} cm /Im0 Do Q`;
+  };
+  obj(1, '<</Type/Catalog/Pages 2 0 R>>');
+  obj(2, `<</Type/Pages/Kids[${doc.pages.map((_, i) => (3 + 4 * i) + ' 0 R').join(' ')}]/Count ${n}>>`);
+  for (let i = 0; i < n; i++) {
+    const pg = 3 + 4 * i, im = pg + 1, im2 = pg + 2, ct = pg + 3;
+    let c;
     if (stack) {
-      const g = stackGeom();
-      c = g.ys.map(y => `q ${f(MM2PT(g.w))} 0 0 ${f(MM2PT(g.h))} ${f(MM2PT(g.x))} ${f(MM2PT(y))} cm /Im0 Do Q`).join(' ') +
+      const S = sheets[i], g = stackGeom([!!S.top, !!S.bottom]);
+      obj(pg, `<</Type/Page/Parent 2 0 R/MediaBox[0 0 ${f(pw)} ${f(ph)}]/Resources<</XObject<</Im0 ${im} 0 R/Im1 ${im2} 0 R>>>>/Contents ${ct} 0 R>>`);
+      if (S.top) await img(im, S.top); else obj(im, '<<>>');
+      if (S.bottom) await img(im2, S.bottom); else obj(im2, '<<>>');
+      c = [[S.top, 0], [S.bottom, 1]].filter(([cv]) => cv).map(([cv, k]) => `q ${f(MM2PT(g.w))} 0 0 ${f(MM2PT(g.h))} ${f(MM2PT(g.x))} ${f(MM2PT(g.ys[k]))} cm /Im${k === 0 ? 0 : 1} Do Q`).join(' ') +
         ' 0 0 0 RG 0.4 w ' + g.ticks.map(t => `${f(MM2PT(t[0]))} ${f(MM2PT(t[1]))} m ${f(MM2PT(t[2]))} ${f(MM2PT(t[3]))} l S`).join(' ');
+    } else {
+      obj(pg, `<</Type/Page/Parent 2 0 R/MediaBox[0 0 ${f(pw)} ${f(ph)}]/Resources<</XObject<</Im0 ${im} 0 R>>>>/Contents ${ct} 0 R>>`);
+      await img(im, renderPage(i, bleed)); obj(im2, '<<>>');
+      c = `q ${f(MM2PT(sw + 2 * bleed))} 0 0 ${f(MM2PT(sh + 2 * bleed))} ${f(MM2PT(M - bleed))} ${f(MM2PT(M - bleed))} cm /Im0 Do Q`;
     }
     if (marks) {
       const gap = 3.5, len = 5, L = [];
@@ -1461,7 +1493,7 @@ async function makePdfBlob() {
     }
     obj(ct, `<</Length ${c.length}>>\nstream\n${c}\nendstream`);
   }
-  const total = 3 + 3 * n, xr = pos;
+  const total = 3 + 4 * n, xr = pos;
   let x = `xref\n0 ${total}\n0000000000 65535 f \n`;
   for (let i = 1; i < total; i++) x += String(offs[i]).padStart(10, '0') + ' 00000 n \n';
   x += `trailer\n<</Size ${total}/Root 1 0 R/Info<</Title(${safeName()})/Producer(DrawIt)>>>>\nstartxref\n${xr}\n%%EOF`;
@@ -1507,16 +1539,20 @@ async function printCard() {
   const PW = land ? 297 : 210, PH = land ? 210 : 297;
   st.textContent = `@page{size:${PW}mm ${PH}mm;margin:0}`;
   const pa = $('#printArea'); pa.innerHTML = '';
-  const imgs = [];
+  const imgs = [], sheets = stack ? await stackSheets() : null;
+  const urlOf = async c => URL.createObjectURL(await canvasToBlob(c, 'image/jpeg', 0.95));
   for (let i = 0; i < doc.pages.length; i++) {
-    const url = URL.createObjectURL(await canvasToBlob(renderPage(i), 'image/jpeg', 0.95));
     const sheet = h('div', { class: 'sheet', style: `width:${PW}mm;height:${PH}mm` });
-    const G = stack ? stackGeom() : null;
-    const pos = stack ? G.ys.map(yb => [G.x, PH - yb - G.h]) : [[(PW - cw) / 2, Math.max(0, (PH - ch) / 2)]];
-    for (const [x, y] of pos) {
-      const img = h('img', { src: url, style: `left:${x}mm;top:${y}mm;width:${stack ? G.w : cw}mm;height:${stack ? G.h : ch}mm` }); sheet.append(img); imgs.push(img);
+    if (stack) {
+      const S = sheets[i], G = stackGeom([!!S.top, !!S.bottom]);
+      for (const [cv, k] of [[S.top, 0], [S.bottom, 1]]) {
+        if (!cv) continue;
+        const im = h('img', { src: await urlOf(cv), style: `left:${G.x}mm;top:${PH - G.ys[k] - G.h}mm;width:${G.w}mm;height:${G.h}mm` }); sheet.append(im); imgs.push(im);
+      }
+      sheet.insertAdjacentHTML('beforeend', `<svg viewBox="0 0 210 297" style="position:absolute;left:0;top:0;width:210mm;height:297mm" stroke="#000" stroke-width=".15">${G.ticks.map(t => `<line x1="${t[0]}" y1="${297 - t[1]}" x2="${t[2]}" y2="${297 - t[3]}"/>`).join('')}</svg>`);
+    } else {
+      const im = h('img', { src: await urlOf(renderPage(i)), style: `left:${(PW - cw) / 2}mm;top:${Math.max(0, (PH - ch) / 2)}mm;width:${cw}mm;height:${ch}mm` }); sheet.append(im); imgs.push(im);
     }
-    if (stack) sheet.insertAdjacentHTML('beforeend', `<svg viewBox="0 0 210 297" style="position:absolute;left:0;top:0;width:210mm;height:297mm" stroke="#000" stroke-width=".15">${G.ticks.map(t => `<line x1="${t[0]}" y1="${297 - t[1]}" x2="${t[2]}" y2="${297 - t[3]}"/>`).join('')}</svg>`);
     pa.append(sheet);
   }
   await Promise.all(imgs.map(i => i.decode().catch(() => {})));
@@ -1529,7 +1565,27 @@ function exportDialog() {
   const scaleLbl = h('b', { text: exportOpts.scale + ' %' });
   const scaleIn = h('input', { type: 'range', min: 80, max: 100, step: 1, value: exportOpts.scale, style: 'flex:1', oninput: () => { exportOpts.scale = +scaleIn.value; scaleLbl.textContent = exportOpts.scale + ' %'; } });
   const scaleRow = h('div', { style: 'display:flex;align-items:center;gap:10px;padding:0 4px' }, h('span', { text: 'Größe auf dem Blatt (bei A4-Druck)' }), scaleIn, scaleLbl);
-  const a4chip = h('button', { class: 'chip' + (exportOpts.a4 ? ' on' : ''), style: 'height:auto;padding:8px 14px;text-align:left;white-space:normal', text: 'Auf A4-Blatt: 2 gleiche Karten untereinander (Druck & PDF, mit kleinen Schnittmarken)', onclick: ev => { exportOpts.a4 = !exportOpts.a4; ev.currentTarget.classList.toggle('on', exportOpts.a4); } });
+  const slotRow = h('div', { style: 'display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:0 4px' });
+  const otherSel = h('select', { style: 'height:40px;border-radius:10px;border:1px solid #d9c9b6;padding:0 8px;max-width:220px;display:none', onchange: () => { exportOpts.otherId = otherSel.value; } });
+  const slotChips = {};
+  const setSlot = m => { exportOpts.slot2 = m; for (const k in slotChips) slotChips[k].classList.toggle('on', k === m); otherSel.style.display = m === 'other' ? '' : 'none'; posRow.style.display = m === 'empty' && exportOpts.a4 ? 'flex' : 'none'; };
+  const posRow = h('div', { style: 'display:none;align-items:center;gap:8px;padding:0 4px' }, h('span', { text: 'Karte sitzt:' }));
+  for (const [k, l] of [['top', 'oben (unten frei)'], ['bottom', 'unten (oben frei)']]) {
+    const b = h('button', { class: 'chip' + (exportOpts.pos === k ? ' on' : ''), text: l, onclick: () => { exportOpts.pos = k; posRow.querySelectorAll('.chip').forEach(x => x.classList.toggle('on', x === b)); } }); posRow.append(b);
+  }
+  slotRow.append(h('span', { text: 'Zweite Karte:' }));
+  for (const [k, l] of [['same', 'Dieselbe'], ['other', 'Andere …'], ['empty', 'Leer lassen']]) {
+    slotChips[k] = h('button', { class: 'chip' + (exportOpts.slot2 === k ? ' on' : ''), text: l, onclick: () => setSlot(k) }); slotRow.append(slotChips[k]);
+  }
+  slotRow.append(otherSel);
+  DB.all().then(recs => {
+    const list = recs.filter(r => r.id !== doc.id && r.fold && r.mm && r.mm[0] === 210 && r.mm[1] <= 148.5 && r.pages && r.pages.length === 2).sort((a, b) => b.updated - a.updated);
+    list.forEach(r => otherSel.append(h('option', { value: r.id, text: r.name })));
+    if (!list.length) { slotChips.other.disabled = true; slotChips.other.title = 'Keine weitere Doppelkarte A6 gespeichert'; slotChips.other.style.opacity = .45; if (exportOpts.slot2 === 'other') setSlot('same'); }
+    else { if (!list.some(r => r.id === exportOpts.otherId)) exportOpts.otherId = list[0].id; otherSel.value = exportOpts.otherId; }
+    setSlot(exportOpts.slot2);
+  });
+  const a4chip = h('button', { class: 'chip' + (exportOpts.a4 ? ' on' : ''), style: 'height:auto;padding:8px 14px;text-align:left;white-space:normal', text: 'Auf A4-Blatt: 2 gleiche Karten untereinander (Druck & PDF, mit kleinen Schnittmarken)', onclick: ev => { exportOpts.a4 = !exportOpts.a4; ev.currentTarget.classList.toggle('on', exportOpts.a4); slotRow.style.display = exportOpts.a4 ? 'flex' : 'none'; setSlot(exportOpts.slot2); if (!exportOpts.a4) posRow.style.display = 'none'; } });
   openModal('Karte exportieren', h('div', {},
     h('div', { class: 'menu' },
       b('📤 Teilen …', doc.fold ? 'Vorder- und Innenseite als Bilder (WhatsApp & Co.)' : 'WhatsApp, E-Mail & Co. (als Bild)', () => outFile('png', true), 'sec'),
@@ -1537,7 +1593,7 @@ function exportDialog() {
       b('📄 PDF teilen …', 'per Nachricht oder E-Mail senden', () => outFile('pdf', true)),
       b('🖼 Bild (PNG) speichern', doc.fold ? 'Vorderseite, Rückseite, Innenseiten' : 'volle Auflösung', () => outFile('png', false)),
       b('🖨 Drucken', 'direkt an einen Drucker', printCard)),
-    h('div', { style: 'margin-top:10px;display:flex;flex-direction:column;gap:8px' }, doc.fold && doc.mm[0] === 210 ? a4chip : null, doc.fold && doc.mm[0] === 210 ? scaleRow : null, marks),
+    h('div', { style: 'margin-top:10px;display:flex;flex-direction:column;gap:8px' }, doc.fold && doc.mm[0] === 210 ? a4chip : null, doc.fold && doc.mm[0] === 210 ? scaleRow : null, doc.fold && doc.mm[0] === 210 ? slotRow : null, doc.fold && doc.mm[0] === 210 ? posRow : null, marks),
     doc.fold ? h('p', { class: 'hint', style: 'margin:10px 0 0', text: 'Tipp zum Drucken: A4 wählen, Skalierung 100 % (nicht „An Seite anpassen"), beidseitig mit Wenden an der langen Kante. Dann an den Schnittmarken zuschneiden, in der Mitte durchschneiden und falten.' }) : null),
     [{ label: 'Schließen' }]);
 }
