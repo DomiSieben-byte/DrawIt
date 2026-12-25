@@ -246,6 +246,7 @@ function render() {
   ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
   drawGuides();
   if (curTool.id === 'move') drawXformOverlay();
+  if (settings.ruler) drawRulers();
   // Pinsel-Ring
   if (hover && curTool.brush && !S) {
     const r = Math.max(2, mmToPx(curTool.mm) / 2 * view.s);
@@ -258,6 +259,50 @@ function render() {
 }
 (function loop() { if (dirty) { dirty = false; render(); } requestAnimationFrame(loop); })();
 
+function drawRulers() {
+  const T = 22, W = cv.width / dpr, H = cv.height / dpr, pm = view.s * doc.dpi / 25.4;   // px pro mm
+  ctx.save(); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const step = pm >= 6 ? 1 : pm >= 2.5 ? 5 : pm >= 1 ? 10 : 50, major = pm >= 2.6 ? 10 : pm >= 0.55 ? 50 : 100;
+  const pw = doc.mm[0], ph = doc.mm[1];
+  // Hintergrund, Papierbereich leicht eingefärbt
+  ctx.fillStyle = 'rgba(253,246,238,.94)'; ctx.fillRect(0, 0, W, T); ctx.fillRect(0, 0, T, H);
+  ctx.fillStyle = 'rgba(217,69,61,.12)';
+  ctx.fillRect(view.x, 0, pw * pm, T); ctx.fillRect(0, view.y, T, ph * pm);
+  ctx.strokeStyle = 'rgba(90,70,50,.5)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(0, T + .5); ctx.lineTo(W, T + .5); ctx.moveTo(T + .5, 0); ctx.lineTo(T + .5, H); ctx.stroke();
+  ctx.strokeStyle = '#5a4632'; ctx.fillStyle = '#5a4632'; ctx.font = '10px sans-serif'; ctx.textBaseline = 'top'; ctx.textAlign = 'left';
+  const tick = (i, horiz) => {
+    const p = (horiz ? view.x : view.y) + i * pm, len = i % major === 0 ? 14 : i % (major / 2) === 0 ? 9 : 5;
+    ctx.beginPath();
+    if (horiz) { ctx.moveTo(p + .5, T); ctx.lineTo(p + .5, T - len); } else { ctx.moveTo(T, p + .5); ctx.lineTo(T - len, p + .5); }
+    ctx.stroke();
+    if (i % major === 0) {
+      const t = String(i / 10);
+      if (horiz) ctx.fillText(t, p + 3, 1); else { ctx.save(); ctx.translate(1, p + 3); ctx.rotate(-Math.PI / 2); ctx.textAlign = 'right'; ctx.fillText(t, 0, 0); ctx.restore(); }
+    }
+  };
+  ctx.save(); ctx.beginPath(); ctx.rect(T, 0, W, T); ctx.clip();
+  for (let i = Math.floor((T - view.x) / pm / step) * step; view.x + i * pm < W; i += step) tick(i, true);
+  ctx.restore();
+  ctx.save(); ctx.beginPath(); ctx.rect(0, T, T, H); ctx.clip();
+  for (let i = Math.floor((T - view.y) / pm / step) * step; view.y + i * pm < H; i += step) tick(i, false);
+  ctx.restore();
+  // Blattende markieren
+  ctx.strokeStyle = 'rgba(217,69,61,.9)'; ctx.lineWidth = 2; ctx.beginPath();
+  ctx.moveTo(view.x + pw * pm, 0); ctx.lineTo(view.x + pw * pm, T); ctx.moveTo(0, view.y + ph * pm); ctx.lineTo(T, view.y + ph * pm); ctx.stroke();
+  // Position des Stifts
+  if (hover) {
+    ctx.fillStyle = '#d9453d';
+    ctx.fillRect(hover.x - .5, 0, 1.5, T); ctx.fillRect(0, hover.y - .5, T, 1.5);
+    const mx = (hover.x - view.x) / pm, my = (hover.y - view.y) / pm;
+    if (mx >= 0 && my >= 0 && mx <= pw && my <= ph) {
+      const t = mx.toFixed(1) + ' / ' + my.toFixed(1) + ' mm';
+      ctx.font = 'bold 12px sans-serif'; const tw = ctx.measureText(t).width + 12;
+      ctx.fillStyle = 'rgba(40,30,20,.82)'; ctx.fillRect(T + 8, T + 8, tw, 22); ctx.fillStyle = '#fff'; ctx.textBaseline = 'middle'; ctx.fillText(t, T + 14, T + 19);
+    }
+  }
+  ctx.fillStyle = '#5a4632'; ctx.font = 'bold 10px sans-serif'; ctx.textBaseline = 'middle'; ctx.textAlign = 'center'; ctx.fillText('cm', T / 2, T / 2);
+  ctx.restore();
+}
 function drawFold() {
   ctx.save(); ctx.strokeStyle = 'rgba(90,90,90,.55)'; ctx.lineWidth = 2 / view.s; ctx.setLineDash([14 / view.s, 9 / view.s]);
   ctx.beginPath(); ctx.moveTo(doc.w / 2, 0); ctx.lineTo(doc.w / 2, doc.h); ctx.stroke(); ctx.setLineDash([]);
@@ -1025,6 +1070,7 @@ $('#zIn').onclick = () => { const r = cv.getBoundingClientRect(); zoomAt(r.width
 $('#zOut').onclick = () => { const r = cv.getBoundingClientRect(); zoomAt(r.width / 2, r.height / 2, 1 / 1.3); };
 $('#zFit').onclick = fitView;
 const GUIDE_NAMES = ['Hilfslinien aus', 'Mitte & Rand', 'Mitte, Rand & Raster'];
+$('#zRuler').onclick = () => { settings.ruler = !settings.ruler; saveSettings(); $('#zRuler').classList.toggle('on', !!settings.ruler); if (doc) toast(settings.ruler ? 'Lineal an – Blatt ' + doc.mm[0] + ' × ' + doc.mm[1] + ' mm (Zahlen in cm)' : 'Lineal aus', 2600); invalidate(); };
 $('#zGrid').onclick = () => { settings.guides = ((settings.guides || 0) + 1) % 3; saveSettings(); $('#zGrid').classList.toggle('on', !!settings.guides); toast(GUIDE_NAMES[settings.guides], 1400); invalidate(); };
 window.addEventListener('resize', () => { resize(); fitView(); });
 window.addEventListener('keydown', e => {
@@ -1626,7 +1672,7 @@ let deferredInstall = null;
 window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); deferredInstall = e; });
 
 (async function init() {
-  buildTools(); buildOpts(); buildColors(); updateUndoBtns(); resize(); $('#zGrid').classList.toggle('on', !!settings.guides);
+  buildTools(); buildOpts(); buildColors(); updateUndoBtns(); resize(); $('#zGrid').classList.toggle('on', !!settings.guides); $('#zRuler').classList.toggle('on', !!settings.ruler);
   if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) navigator.serviceWorker.register('sw.js').catch(() => {});
   let ok = false;
   try { const last = localStorage.getItem('km_last'); if (last) ok = await loadDoc(last); } catch (e) {}
