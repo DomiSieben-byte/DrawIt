@@ -50,7 +50,7 @@ input[type=range]{accent-color:var(--acc);height:32px}
 .lprops label{display:flex;align-items:center;gap:8px}
 .lprops input[type=range]{flex:1}
 .lprops select{flex:1;height:36px;background:var(--panel2);color:var(--txt);border:0;border-radius:8px;padding:0 8px}
-.lbtns{display:grid;grid-template-columns:repeat(6,1fr);gap:4px;padding:8px;border-top:1px solid var(--line)}
+.lbtns{display:grid;grid-template-columns:repeat(5,1fr);gap:4px;padding:8px;border-top:1px solid var(--line)}
 .lbtns button{height:44px;font-size:18px}
 #colors{display:flex;align-items:center;gap:6px;padding:6px 8px;background:var(--panel);border-top:1px solid var(--line);overflow-x:auto;min-height:60px}
 .cur{width:48px;height:48px;border-radius:50%;border:3px solid #fff;flex:none;box-shadow:0 0 0 2px #0003,0 2px 6px #0003}
@@ -144,3 +144,6 @@ input[type=range]{accent-color:var(--acc);height:32px}
 
 #btnSave.saved{background:#e2f3e8;color:#1f6b3a}
 @media (max-width:900px){#btnGallery,#btnSave{padding:0 8px;font-size:13px}}
+
+.lmerge{display:flex;flex-wrap:wrap;gap:6px;padding:8px 10px 10px}
+.lmerge .chip{height:40px;font-size:13px;flex:1 1 100%}

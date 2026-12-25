@@ -117,7 +117,7 @@ let hist = { u: [], r: [] };
 const HMAX = 60;
 const MAX_LAYERS = 16;
 const totalLayers = () => doc.pages.reduce((a, p) => a + p.layers.length, 0);
-const maxLayers = () => Math.max(6, Math.min(MAX_LAYERS * doc.pages.length, Math.floor(420e6 / (doc.w * doc.h * 4))));
+const maxLayers = () => Math.max(6, Math.min(60, Math.floor(560e6 / (doc.w * doc.h * 4))));
 
 const cv = $('#view');
 const ctx = cv.getContext('2d', { alpha: false });
@@ -808,7 +808,7 @@ function renderObj(L) {
 function flatten(L) { if (L.obj) { L.obj = null; if (/^(🔤|🖼️|✨|🖼) /.test(L.name)) L.name = L.name.replace(/^\S+ /, ''); toast('Objekt wurde in normale Ebene umgewandelt', 1800); refreshLayers(); } }
 function rasterTarget(L) { if (!L.obj) return L; addLayer(); toast('Neue Ebene über dem Objekt angelegt', 1500); return activeLayer(); }
 function addObjLayer(obj, name) {
-  if (totalLayers() >= maxLayers()) { toast('Maximal ' + maxLayers() + ' Ebenen (Speicher) – bitte Ebenen zusammenführen'); return null; }
+  if (totalLayers() >= maxLayers()) { toast('Maximal ' + maxLayers() + ' Ebenen (Speicher) – im Ebenen-Menü „Verbinden“ nutzen', 4500); return null; }
   const L = newLayer(name); L.obj = obj; renderObj(L);
   const i = doc.active + 1, prev = doc.active;
   doc.layers.splice(i, 0, L); doc.active = i;
@@ -1282,8 +1282,11 @@ function refreshLayers() {
     h('button', { title: 'Duplizieren', text: '⧉', onclick: dupLayer }),
     h('button', { title: 'Nach oben', text: '↑', onclick: () => moveLayer(1) }),
     h('button', { title: 'Nach unten', text: '↓', onclick: () => moveLayer(-1) }),
-    h('button', { title: 'Nach unten zusammenführen', text: '⤓', onclick: mergeDown }),
     h('button', { title: 'Löschen', text: '🗑', onclick: delLayer })));
+  P.append(h('div', { class: 'lmerge' },
+    h('button', { class: 'chip', text: '⤓ Mit darunter verbinden', onclick: mergeDown }),
+    h('button', { class: 'chip', text: '⤓⤓ Alle sichtbaren verbinden', onclick: mergeVisible }),
+    h('div', { class: 'hint', text: 'Ebenen ' + totalLayers() + ' von max. ' + maxLayers() })));
 }
 const blendName = b => ({ multiply: 'Multiplizieren', screen: 'Screen', overlay: 'Überlagern' }[b] || b);
 function renameLayer(L) {
@@ -1292,14 +1295,14 @@ function renameLayer(L) {
   setTimeout(() => { inp.focus(); inp.select(); }, 80);
 }
 function addLayer() {
-  if (totalLayers() >= maxLayers()) { toast('Maximal ' + maxLayers() + ' Ebenen (Speicher) – bitte Ebenen zusammenführen'); return; }
+  if (totalLayers() >= maxLayers()) { toast('Maximal ' + maxLayers() + ' Ebenen (Speicher) – im Ebenen-Menü „Verbinden“ nutzen', 4500); return; }
   const L = newLayer('Ebene ' + (doc.layers.length)), i = doc.active + 1, prev = doc.active;
   doc.layers.splice(i, 0, L); doc.active = i;
   pushHist({ undo: () => { doc.layers.splice(doc.layers.indexOf(L), 1); doc.active = Math.min(prev, doc.layers.length - 1); }, redo: () => { doc.layers.splice(i, 0, L); doc.active = i; } });
   refreshLayers(); invalidate();
 }
 function dupLayer() {
-  if (totalLayers() >= maxLayers()) { toast('Maximal ' + maxLayers() + ' Ebenen (Speicher) – bitte Ebenen zusammenführen'); return; }
+  if (totalLayers() >= maxLayers()) { toast('Maximal ' + maxLayers() + ' Ebenen (Speicher) – im Ebenen-Menü „Verbinden“ nutzen', 4500); return; }
   const src = activeLayer(), L = newLayer(src.name + ' Kopie');
   L.ctx.drawImage(src.canvas, 0, 0); L.opacity = src.opacity; L.blend = src.blend;
   const i = doc.active + 1, prev = doc.active;
@@ -1321,6 +1324,20 @@ function delLayer() {
   doc.layers.splice(i, 1); doc.active = Math.max(0, i - 1);
   pushHist({ undo: () => { doc.layers.splice(i, 0, L); doc.active = i; }, redo: () => { doc.layers.splice(doc.layers.indexOf(L), 1); doc.active = Math.max(0, i - 1); } });
   refreshLayers(); invalidate();
+}
+function mergeVisible() {
+  const idx = []; doc.layers.forEach((L, i) => { if (i > 0 && L.visible) idx.push(i); });
+  if (idx.length < 2) { toast('Es gibt keine zwei sichtbaren Ebenen über dem Papier', 2800); return; }
+  const olds = idx.map(i => doc.layers[i]), at = idx[0], prevActive = doc.active;
+  const nl = newLayer('Verbunden');
+  for (const L of olds) { nl.ctx.save(); nl.ctx.globalAlpha = L.opacity; nl.ctx.globalCompositeOperation = L.blend; nl.ctx.drawImage(L.canvas, 0, 0); nl.ctx.restore(); }
+  const apply = () => { for (const L of olds) doc.layers.splice(doc.layers.indexOf(L), 1); doc.layers.splice(at, 0, nl); doc.active = at; };
+  apply();
+  pushHist({
+    undo: () => { doc.layers.splice(doc.layers.indexOf(nl), 1); idx.forEach((i, k) => doc.layers.splice(i, 0, olds[k])); doc.active = Math.min(prevActive, doc.layers.length - 1); },
+    redo: apply,
+  });
+  toast(olds.length + ' Ebenen verbunden', 2200); refreshLayers(); invalidate(); markDirty();
 }
 function mergeDown() {
   const i = doc.active; if (i === 0) { toast('Darunter ist keine Ebene'); return; }
@@ -1383,7 +1400,7 @@ function clearLayer() {
   pushHist({ undo: () => restoreRect(L, 0, 0, before), redo: () => L.ctx.clearRect(0, 0, doc.w, doc.h) });
   refreshLayers(); invalidate();
 }
-const APP_VERSION = 'v18';
+const APP_VERSION = 'v19';
 async function updateApp() {
   try { await saveDoc(); } catch (e) {}
   toast('App wird aktualisiert …', 6000);
@@ -1427,7 +1444,7 @@ function helpDialog() {
 /* ================= Bild einfügen ================= */
 $('#fileIn').onchange = async ev => {
   const f = ev.target.files[0]; ev.target.value = ''; if (!f || !doc) return;
-  if (totalLayers() >= maxLayers()) { toast('Maximal ' + maxLayers() + ' Ebenen (Speicher) – bitte Ebenen zusammenführen'); return; }
+  if (totalLayers() >= maxLayers()) { toast('Maximal ' + maxLayers() + ' Ebenen (Speicher) – im Ebenen-Menü „Verbinden“ nutzen', 4500); return; }
   try {
     const bmp = await createImageBitmap(f), lim = Math.min(1, 2600 / Math.max(bmp.width, bmp.height));
     const img = makeCanvas(Math.round(bmp.width * lim), Math.round(bmp.height * lim)); img.getContext('2d').drawImage(bmp, 0, 0, img.width, img.height);
