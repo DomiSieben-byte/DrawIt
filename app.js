@@ -1383,16 +1383,34 @@ function clearLayer() {
   pushHist({ undo: () => restoreRect(L, 0, 0, before), redo: () => L.ctx.clearRect(0, 0, doc.w, doc.h) });
   refreshLayers(); invalidate();
 }
+const APP_VERSION = 'v18';
+async function updateApp() {
+  try { await saveDoc(); } catch (e) {}
+  toast('App wird aktualisiert …', 6000);
+  try {
+    if ('serviceWorker' in navigator) for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister();
+    if (window.caches) for (const k of await caches.keys()) await caches.delete(k);
+  } catch (e) { console.warn(e); }
+  location.reload();
+}
 function settingsDialog() {
   const tg = (label, sub, key) => {
     const sw = h('div', { class: 'sw2' + (settings[key] ? ' on' : '') });
     return h('div', { class: 'row', onclick: () => { settings[key] = !settings[key]; sw.classList.toggle('on', settings[key]); saveSettings(); buildOpts(); } },
       h('div', {}, h('div', { text: label }), h('small', { text: sub, style: 'color:var(--mut)' })), sw);
   };
+  const verInfo = h('div', { class: 'hint', text: 'Installiert: ' + APP_VERSION + ' · prüfe Online-Version …', style: 'margin:4px 0 8px' });
+  const verRow = h('div', {}, verInfo, h('button', { class: 'btn', style: 'height:44px', text: '🔄 Jetzt aktualisieren', onclick: updateApp }));
   openModal('Einstellungen', h('div', {},
     tg('Mit dem Finger zeichnen', 'Aus = nur der Stift zeichnet, Finger zoomen/verschieben mit 2 Fingern (Handballen stört nicht)', 'fingerDraws'),
     tg('Automatisch Stiftmodus', 'Sobald der Stift benutzt wird, zeichnet der Finger nicht mehr', 'autoPen'),
-    tg('Druckempfindlichkeit', 'S-Pen-Druck verändert Strichstärke', 'pressure')), [{ label: 'Fertig', cls: 'pri' }]);
+    tg('Druckempfindlichkeit', 'S-Pen-Druck verändert Strichstärke', 'pressure'),
+    h('div', { class: 'fld', style: 'margin-top:14px;padding-top:12px;border-top:1px solid #0002' }, h('span', { text: 'App-Version' }), verRow, h('div', { class: 'hint', text: 'Deine Karten bleiben beim Aktualisieren erhalten.' }))), [{ label: 'Fertig', cls: 'pri' }]);
+  fetch('app.js?x=' + Date.now(), { cache: 'no-store' }).then(r => r.text()).then(t => {
+    const m = /const APP_VERSION = '(v\d+)'/.exec(t), nv = m && m[1];
+    verInfo.textContent = !nv ? 'Online-Version konnte nicht geprüft werden.' : nv === APP_VERSION ? 'Aktuell: Du nutzt die neueste Version (' + APP_VERSION + ').' : 'Neue Version ' + nv + ' verfügbar – bitte „Jetzt aktualisieren" tippen.';
+    verInfo.style.color = nv && nv !== APP_VERSION ? 'var(--acc)' : '';
+  }).catch(() => { verInfo.textContent = 'Keine Internetverbindung – Version nicht prüfbar.'; });
 }
 function helpDialog() {
   openModal('Kurzhilfe', h('div', { style: 'line-height:1.6' },
