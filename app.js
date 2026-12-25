@@ -245,7 +245,7 @@ function render() {
   });
   ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
   drawGuides();
-  if (curTool.id === 'move') drawXformOverlay();
+  if (curTool.id === 'move') { drawXformOverlay(); const L0 = activeLayer(), sd = document.getElementById('shapeDim'); if (sd && L0 && L0.obj && L0.obj.kind === 'shape') { const t = fmtN(L0.obj.wmm * L0.obj.s) + ' × ' + fmtN(L0.obj.hmm * L0.obj.s) + ' mm'; if (sd.textContent !== t) sd.textContent = t; } }
   if (settings.ruler) drawRulers();
   // Pinsel-Ring
   if (hover && curTool.brush && !S) {
@@ -779,6 +779,7 @@ function objSize(o) {
   }
   if (o.kind === 'image') return { w: o.img.width, h: o.img.height };
   if (o.kind === 'svg') return svgSize(o);
+  if (o.kind === 'shape') return { w: mmToPx(o.wmm), h: mmToPx(o.hmm) };
   return { w: 100, h: 100 };
 }
 function drawObjBase(x, o, sz) {
@@ -787,6 +788,14 @@ function drawObjBase(x, o, sz) {
     sz.lines.forEach((l, i) => x.fillText(l, 0, -sz.h / 2 + sz.lh / 2 + i * sz.lh));
   } else if (o.kind === 'image') { x.imageSmoothingQuality = 'high'; x.drawImage(o.img, -sz.w / 2, -sz.h / 2); }
   else if (o.kind === 'svg') svgDraw(x, o, sz);
+  else if (o.kind === 'shape') {
+    const lw = Math.min(mmToPx(o.stroke || 0), Math.min(sz.w, sz.h) / 2), w = sz.w - lw, hh = sz.h - lw;
+    x.beginPath();
+    if (o.shape === 'ellipse') x.ellipse(0, 0, w / 2, hh / 2, 0, 0, TAU);
+    else { const rr = Math.min(mmToPx(o.rmm || 0), w / 2, hh / 2); if (rr > 0 && x.roundRect) x.roundRect(-w / 2, -hh / 2, w, hh, rr); else x.rect(-w / 2, -hh / 2, w, hh); }
+    if (o.filled) { x.fillStyle = o.color; x.fill(); }
+    if (lw > 0) { x.lineWidth = lw; x.lineJoin = 'miter'; x.strokeStyle = o.color; x.stroke(); }
+  }
 }
 function renderObj(L) {
   const o = L.obj, c = L.ctx;
@@ -807,9 +816,11 @@ function addObjLayer(obj, name) {
   refreshLayers(); invalidate(); return L;
 }
 function objHist(L, before, after) {
-  const apply = o => () => { L.obj = { ...o }; renderObj(L); if (o.kind === 'text' && /^🔤 /.test(L.name)) L.name = '🔤 ' + short(o.text); };
+  const apply = o => () => { L.obj = { ...o }; renderObj(L); if (o.kind === 'text' && /^🔤 /.test(L.name)) L.name = '🔤 ' + short(o.text); if (o.kind === 'shape') L.name = shapeName(o); };
   pushHist({ undo: apply(before), redo: apply(after) });
 }
+const fmtN = v => String(Math.round(v * 10) / 10).replace('.', ',');
+const shapeName = o => o.shape === 'ellipse' && Math.abs(o.wmm - o.hmm) < 0.05 ? '⚪ Kreis Ø ' + fmtN(o.wmm) + ' mm' : (o.shape === 'ellipse' ? '⚪ Ellipse ' : '◻ ') + fmtN(o.wmm) + ' × ' + fmtN(o.hmm) + ' mm';
 const short = t => String(t).replace(/\s+/g, ' ').trim().slice(0, 18);
 
 /* ---- Text ---- */
@@ -848,6 +859,54 @@ function textDialog(pt, L) {
     } },
   ]);
   setTimeout(() => ta.focus(), 100);
+}
+
+/* ---- Form mit exakten Maßen ---- */
+function shapeDialog(L) {
+  const edit = !!(L && L.obj && L.obj.kind === 'shape');
+  let o;
+  if (edit) { o = { ...L.obj }; o.wmm *= o.s; o.hmm *= o.s; o.stroke = (o.stroke || 0) * o.s; o.rmm = (o.rmm || 0) * o.s; o.s = 1; }
+  else o = { kind: 'shape', shape: 'rect', wmm: 40, hmm: 30, stroke: 1, rmm: 0, filled: false, color };
+  const num = (v, min, max, step) => h('input', { type: 'number', inputmode: 'decimal', min, max, step, value: String(Math.round(v * 100) / 100), style: 'width:110px;height:44px;font-size:18px;text-align:center;border:1px solid #d9c9b6;border-radius:10px' });
+  const wI = num(o.wmm, 1, 1000, 0.5), hI = num(o.hmm, 1, 1000, 0.5), dI = num(o.wmm, 1, 1000, 0.5), sI = num(o.stroke, 0, 50, 0.1), rI = num(o.rmm, 0, 200, 0.5);
+  const row = (lab, ...els) => h('div', { class: 'fld' }, h('span', { text: lab }), h('div', { style: 'display:flex;gap:8px;align-items:center;flex-wrap:wrap' }, ...els));
+  const rWh = row('Breite × Höhe (mm)', wI, h('span', { text: '×' }), hI);
+  const rD = row('Durchmesser (mm)', dI);
+  const rR = row('Eckenradius (mm)', rI);
+  const kinds = {}, kb = h('div', { style: 'display:flex;gap:8px;flex-wrap:wrap' });
+  const upd = () => {
+    for (const k in kinds) kinds[k].classList.toggle('on', k === o.kind2);
+    rWh.style.display = o.kind2 === 'circle' ? 'none' : ''; rD.style.display = o.kind2 === 'circle' ? '' : 'none'; rR.style.display = o.kind2 === 'rect' ? '' : 'none';
+  };
+  o.kind2 = o.shape === 'rect' ? 'rect' : Math.abs(o.wmm - o.hmm) < 0.05 ? 'circle' : 'ellipse';
+  for (const [k, n] of [['rect', 'Rechteck'], ['circle', 'Kreis'], ['ellipse', 'Ellipse']]) { kinds[k] = h('button', { class: 'chip', text: n, onclick: () => { o.kind2 = k; if (k === 'circle') dI.value = wI.value; upd(); } }); kb.append(kinds[k]); }
+  const fill = h('button', { class: 'chip' + (o.filled ? ' on' : ''), text: 'Gefüllt', onclick: ev => { o.filled = !o.filled; ev.currentTarget.classList.toggle('on', o.filled); } });
+  const sw = h('div', { style: 'display:flex;flex-wrap:wrap;gap:6px' });
+  const drawSw = () => { sw.innerHTML = ''; [color, ...PALETTE].forEach(c => sw.append(h('button', { class: 'sw' + (c === o.color ? ' on' : ''), style: 'background:' + c + ';width:34px;height:34px', onclick: () => { o.color = c; drawSw(); } }))); };
+  drawSw();
+  upd();
+  openModal(edit ? 'Form ändern' : 'Form mit exakten Maßen', h('div', {},
+    h('div', { class: 'fld' }, h('span', { text: 'Form' }), kb), rWh, rD, rR,
+    row('Linienstärke (mm, 0 = keine Linie)', sI, fill),
+    h('div', { class: 'fld' }, h('span', { text: 'Farbe' }), sw),
+    h('div', { class: 'hint', text: 'Die Maße gelten für die äußere Größe der Form. Nach dem Einfügen mit „Transform“ verschieben.' })), [
+    { label: 'Abbrechen' },
+    { label: edit ? 'Übernehmen' : 'Einfügen', cls: 'pri', fn: () => {
+      const f = el => parseFloat(String(el.value).replace(',', '.'));
+      let wmm, hmm;
+      if (o.kind2 === 'circle') wmm = hmm = f(dI); else { wmm = f(wI); hmm = f(hI); }
+      if (!(wmm >= 1 && hmm >= 1)) { toast('Bitte gültige Maße eingeben (mind. 1 mm)', 2500); return false; }
+      const no = { ...o, shape: o.kind2 === 'rect' ? 'rect' : 'ellipse', wmm, hmm, stroke: Math.max(0, f(sI) || 0), rmm: o.kind2 === 'rect' ? Math.max(0, f(rI) || 0) : 0 };
+      delete no.kind2;
+      if (no.stroke === 0 && !no.filled) { toast('Ohne Linie muss die Form gefüllt sein', 2800); return false; }
+      if (edit) { const before = { ...L.obj }; L.obj = no; L.name = shapeName(no); renderObj(L); objHist(L, before, { ...no }); refreshLayers(); invalidate(); buildOpts(); }
+      else {
+        const nl = addObjLayer({ ...no, x: doc.w / 2, y: doc.h / 2, s: 1, r: 0, fx: 1 }, shapeName(no));
+        if (nl) { addRecent(no.color); selectTool('move'); toast('Form eingefügt – ziehen zum Verschieben', 3200); }
+      }
+      invalidate();
+    } },
+  ]);
 }
 
 /* ---- Transformieren (Schieben, Skalieren, Drehen) ---- */
@@ -1122,6 +1181,7 @@ function buildOpts() {
     bar.append(h('button', { class: 'chip' + (t.filled ? ' on' : ''), text: 'Gefüllt', onclick: ev => { t.filled = !t.filled; ev.currentTarget.classList.toggle('on', t.filled); } }));
     bar.append(sizeSl('Linie'));
     bar.append(slider('Deckkraft', 5, 100, Math.round(t.op * 100), v => v + '%', v => { t.op = v / 100; }));
+    bar.append(h('button', { class: 'chip', style: 'background:var(--acc2);color:#fff', text: '📐 Exakte Größe …', onclick: () => shapeDialog(null) }));
   } else if (t.id === 'text') {
     bar.append(h('span', { class: 'hint', text: 'Auf die Karte tippen, dann Text eingeben. Danach lässt er sich mit „Transform“ bewegen, drehen und ändern.' }));
   } else if (t.id === 'stamp') {
@@ -1136,6 +1196,13 @@ function buildOpts() {
       if (L.obj.kind === 'text') {
         bar.append(h('button', { class: 'chip', text: '✎ Text ändern', onclick: () => textDialog(null, L) }));
         bar.append(h('button', { class: 'chip', text: 'Farbe übernehmen', onclick: () => { const before = { ...L.obj }; L.obj.color = color; renderObj(L); objHist(L, before, { ...L.obj }); invalidate(); } }));
+      }
+      if (L.obj.kind === 'shape') {
+        const o = L.obj;
+        bar.append(h('span', { id: 'shapeDim', class: 'chip on', style: 'pointer-events:none;display:inline-flex;align-items:center;justify-content:center;white-space:nowrap', text: fmtN(o.wmm * o.s) + ' × ' + fmtN(o.hmm * o.s) + ' mm' }));
+        bar.append(h('button', { class: 'chip', text: '✎ Maße ändern', onclick: () => shapeDialog(L) }));
+        bar.append(h('button', { class: 'chip', text: 'Farbe übernehmen', onclick: () => { const before = { ...L.obj }; L.obj.color = color; renderObj(L); objHist(L, before, { ...L.obj }); invalidate(); } }));
+        bar.append(h('button', { class: 'chip' + (o.filled ? ' on' : ''), text: 'Gefüllt', onclick: () => { if (!o.filled || (o.stroke || 0) > 0) { const before = { ...L.obj }; L.obj.filled = !o.filled; renderObj(L); objHist(L, before, { ...L.obj }); invalidate(); buildOpts(); } else toast('Ohne Linie muss die Form gefüllt sein', 2200); } }));
       }
       bar.append(objSlider('Größe', 5, 400, o => Math.round(o.s * 100), (o, v) => { o.s = v / 100; }, v => v + '%'));
       bar.append(objSlider('Drehung', -180, 180, o => Math.round((o.r || 0) * 180 / Math.PI), (o, v) => { o.r = v * Math.PI / 180; }, v => v + '°'));
